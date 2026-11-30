@@ -1,90 +1,45 @@
+import asyncio
+from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
+from typing import TYPE_CHECKING
+
 from langchain_core.documents import Document
 
-from app.retrieval.bm25_manager import BM25Manager
-from app.retrieval.chroma_manager import ChromaManager
-from app.retrieval.reranker import Reranker
+from app.config import settings
+from app.retrieval.documents import merge_candidates
+
+if TYPE_CHECKING:
+    from app.retrieval.bm25_manager import BM25Manager
+    from app.retrieval.chroma_manager import ChromaManager
+    from app.retrieval.reranker import Reranker
 
 
 class HybridRetriever:
-
     def __init__(
         self,
-        chroma_manager: ChromaManager,
-        bm25_manager: BM25Manager,
-        reranker: Reranker,
+        chroma_manager: "ChromaManager",
+        bm25_manager: "BM25Manager",
+        reranker: "Reranker",
     ):
         self.chroma = chroma_manager
         self.bm25 = bm25_manager
         self.reranker = reranker
+        self.executor = ThreadPoolExecutor(max_workers=settings.retrieval_workers)
 
-    def retrieve(
-        self,
-        query: str,
-    ) -> list[Document]:
-
-        # --------------------------------------------------
-        # Dense Retrieval
-        # --------------------------------------------------
-
-        dense_documents = self.chroma.similarity_search(query)
-
-        # --------------------------------------------------
-        # Sparse Retrieval
-        # --------------------------------------------------
-
-        sparse_documents = self.bm25.search(query)
-
-        # --------------------------------------------------
-        # Merge
-        # --------------------------------------------------
-
-        merged_documents = dense_documents + sparse_documents
-
-        # --------------------------------------------------
-        # Deduplicate
-        # --------------------------------------------------
-
-        unique_documents = []
-
-        seen = set()
-
-        for document in merged_documents:
-
-            key = document.page_content
-
-            if key in seen:
-                continue
-
-            seen.add(key)
-            unique_documents.append(document)
-
-        # --------------------------------------------------
-        # Rerank
-        # --------------------------------------------------
-
-        reranked_documents = self.reranker.rerank(
-            query=query,
-            documents=unique_documents,
+    def retrieve(self, query: str) -> list[Document]:
+        # Rerank all unique candidates from both sources, without an early cap.
+        dense = self.chroma.similarity_search(query, k=settings.retrieval_top_k)
+        sparse = self.bm25.search(query, k=settings.retrieval_top_k)
+        candidates = merge_candidates(dense, sparse)
+        return self.reranker.rerank(
+            query, candidates, top_k=settings.context_top_k
         )
 
-        return reranked_documents
     async def retrieve_async(self, query: str) -> list[Document]:
-        """Phiên bản Async giúp chạy song song nhiều query"""
-        # 1. Chạy Chroma và BM25 (Thường rất nhanh nên gọi sync cũng được, 
-        # hoặc bọc tương tự nếu muốn tối ưu tuyệt đối)
-        dense_documents = self.chroma.similarity_search(query)
-        sparse_documents = self.bm25.search(query)
+        loop = asyncio.get_running_loop()
+        # Preserve Gradio/ZeroGPU and tracing context in the retrieval worker.
+        context = copy_context()
+        return await loop.run_in_executor(self.executor, context.run, self.retrieve, query)
 
-        # 2. Merge & Deduplicate
-        merged_documents = dense_documents + sparse_documents
-        unique_documents = []
-        seen = set()
-        for doc in merged_documents:
-            if doc.page_content not in seen:
-                seen.add(doc.page_content)
-                unique_documents.append(doc)
-        top_candidates = unique_documents[:8]
-        # 3. Rerank ASYNC (Đây là chỗ tiết kiệm 17 giây)
-        return await self.reranker.rerank_async(query, top_candidates)
-    
-    
+    def close(self) -> None:
+        self.executor.shutdown(wait=True, cancel_futures=True)

@@ -25,7 +25,7 @@ def main():
 
         results = bm25.search(
             query=query,
-            top_k=settings.retrieval_top_k,
+            k=settings.retrieval_top_k,
         )
 
         print(f"Tìm thấy {len(results)} kết quả\n")

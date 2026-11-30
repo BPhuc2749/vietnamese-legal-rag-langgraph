@@ -22,7 +22,7 @@ The application is already functional. Current work focuses mainly on:
 - reranker benchmarking
 - Docker cleanup
 - GitHub publication
-- Hugging Face Docker deployment
+- Hugging Face Gradio SDK deployment
 
 Do not redesign the whole project unless explicitly requested.
 
@@ -64,6 +64,28 @@ Current baseline includes:
 - BM25 retrieval
 - reranking after retrieval
 - top-k context selection
+
+Current workflow: query_planning -> retrieval -> answer. Query Planning uses
+the last six messages and the new question to produce resolved_question and
+one to three queries. There is no web search, review node, or search-mode router.
+Preserve a clear single-intent question as its retrieval query. Use memory only
+to resolve missing subjects; never add unrequested qualifiers such as current law.
+Split multi-intent requests only when necessary. For concept comparisons, retrieve
+the definitions of A and B separately; Answer compares using the original request.
+Per query, retrieve eight Chroma and eight BM25 candidates, concatenate,
+deduplicate by page_content, then rerank all unique candidates together once
+with FlashRank to select eight. Never truncate the merged pool before reranking.
+Merge duplicate chunks across queries without refilling (up to 8/16/24 chunks).
+Configure via RETRIEVAL_TOP_K=8 and CONTEXT_TOP_K=8; CANDIDATE_K is removed;
+legacy RERANK_TOP_K does not control this graph. Retrieval uses one shared
+bounded executor and closes it at shutdown. Never restore web/review implicitly.
+The API streaming contract is SSE; citations are objects resolved from chunk IDs.
+Keep only POST /api/v1/chat/streaming, which the frontend uses. ChatResponse
+validates the final SSE payload; it is not a separate non-streaming endpoint.
+Historical benchmark results describe the previous pipeline, not this refactor.
+The new current_topk_summary.json records the 80-query retrieval benchmark used
+to choose top-8 for evidence coverage. It does not establish answer accuracy or
+end-to-end latency. Preserve the script and saved outputs supporting this choice.
 
 Existing benchmark results and ground-truth datasets must be preserved.
 
@@ -256,7 +278,9 @@ Current local deployment may use:
 For Hugging Face deployment:
 
 - do not break the existing local Docker Compose workflow
-- prefer a separate production Dockerfile
+- use Gradio SDK with app.py and requirements.hf.txt, not a Docker Space
+- call the shared chat service directly; do not start a second FastAPI server
+- preserve existing remote index assets and hardware; do not request paid upgrades
 - do not rely on host-mounted local paths
 - do not include unnecessary raw data or benchmark files in the production image
 - never include `.env`

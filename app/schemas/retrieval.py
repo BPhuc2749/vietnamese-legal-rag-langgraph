@@ -3,10 +3,12 @@ from pydantic import BaseModel
 
 
 class RetrievalResult(BaseModel):
-    """
-    Retrieval result for one planned query.
-    """
-
     topic: str
     query: str
     documents: list[Document]
+
+
+class ContextChunk(BaseModel):
+    chunk_id: str
+    topics: list[str]
+    document: Document

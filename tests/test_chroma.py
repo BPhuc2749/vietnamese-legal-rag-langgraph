@@ -3,7 +3,7 @@ from app.ingestion.structure_detector import StructureDetector
 from app.ingestion.structure_aware_chunker import StructureAwareChunker
 
 from app.models.model_manager import ModelManager
-from app.retrieveal.chroma_manager import ChromaManager
+from app.retrieval.chroma_manager import ChromaManager
 
 
 DATA_PATH = "data/documents"

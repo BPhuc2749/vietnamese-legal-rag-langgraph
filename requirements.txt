@@ -26,7 +26,6 @@ langchain-huggingface
 # ==========================================================
 chromadb
 rank-bm25>=0.2.2
-tavily-python>=0.3.0
 torch>=2.2.0
 sentence-transformers>=2.6.0
 pypdf>=4.1.0

@@ -1,60 +1,24 @@
+import asyncio
+
+import app.loader as loader
+from app.graph.context import build_context
 from app.schemas.retrieval import RetrievalResult
 from app.state.state import AgentState
 
-import app.loader as loader
-import asyncio
 
-async def rag_node(
-    state: AgentState,
-) -> AgentState:
-    """
-    Retrieve relevant documents from local knowledge base.
-    """
-
-    if loader.hybrid_retriever is None:
-        raise RuntimeError(
-            "Hybrid Retriever has not been initialized."
-        )
-
-    # results: list[RetrievalResult] = []
-
-    # for evidence in state["evidence_plan"]:
-
-    #     documents = loader.hybrid_retriever.retrieve(
-    #         query=evidence.query,
-    #     )
-
-    #     results.append(
-    #         RetrievalResult(
-    #             topic=evidence.topic,
-    #             query=evidence.query,
-    #             documents=documents,
-    #         )
-    #     )
-
-    # state["rag_results"] = results
-    # state["retrieval_count"] = len(results)
-
-    # return state
-    tasks = [
-        loader.hybrid_retriever.retrieve_async(evidence.query)
-        for evidence in state["evidence_plan"]
+async def rag_node(state: AgentState) -> dict:
+    retriever = loader.hybrid_retriever
+    if retriever is None:
+        raise RuntimeError("Hybrid Retriever has not been initialized.")
+    documents_per_query = await asyncio.gather(*[
+        retriever.retrieve_async(item.query) for item in state["queries"]
+    ])
+    results = [
+        RetrievalResult(topic=item.topic, query=item.query, documents=documents)
+        for item, documents in zip(state["queries"], documents_per_query)
     ]
-
-    # Đợi tất cả chạy xong cùng lúc
-    all_results = await asyncio.gather(*tasks)
-
-    results: list[RetrievalResult] = []
-    for i, documents in enumerate(all_results):
-        evidence = state["evidence_plan"][i]
-        results.append(
-            RetrievalResult(
-                topic=evidence.topic,
-                query=evidence.query,
-                documents=documents,
-            )
-        )
-
-    state["rag_results"] = results
-    state["retrieval_count"] = len(results)
-    return state
+    return {
+        "rag_results": results,
+        "context": build_context(results),
+        "retrieval_count": len(results),
+    }

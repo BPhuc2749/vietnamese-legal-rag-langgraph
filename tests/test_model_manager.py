@@ -1,4 +1,5 @@
 from app.models.model_manager import ModelManager
+from app.retrieval.reranker import Reranker
 
 
 def main():
@@ -64,8 +65,6 @@ def main():
 
     print("\n[4] TEST RERANKER")
 
-    reranker = model_manager.get_reranker()
-
     query = "Dữ liệu cá nhân là gì?"
 
     documents = [
@@ -74,19 +73,16 @@ def main():
         "Dữ liệu cá nhân bao gồm dữ liệu cá nhân cơ bản và dữ liệu cá nhân nhạy cảm.",
     ]
 
-    pairs = [
-        (query, document)
-        for document in documents
-    ]
+    from langchain_core.documents import Document
 
-    scores = reranker.predict(pairs)
+    ranked = Reranker(model_manager).rerank(
+        query, [Document(page_content=text) for text in documents]
+    )
+    scores = {doc.page_content: doc.metadata["rerank_score"] for doc in ranked}
 
     print("\nReranker results:")
 
-    for document, score in zip(
-        documents,
-        scores,
-    ):
+    for document, score in scores.items():
         print("-" * 60)
         print(f"Score    : {score:.4f}")
         print(f"Document : {document}")
