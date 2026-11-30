@@ -1,0 +1,184 @@
+{
+  "created_at_utc": "2026-11-30T09:50:43.536811+00:00",
+  "scope": "Raw historical queries; Chroma8 + BM25 8; dedup; complete FlashRank ranking.",
+  "evaluated_queries": 80,
+  "full_dataset": true,
+  "historical_input_validation": {
+    "dataset_rows": 80,
+    "candidate_rows": 80,
+    "selected_rows": 80,
+    "selected_candidates": 664,
+    "all_candidates": 664,
+    "row_alignment_valid": true,
+    "dataset_sha256": "5f0d43968791152a66bcfc1ff1ad582a752194451ae493a2481139d27bf72df6",
+    "candidate_pool_sha256": "6f68f7a52aa2bb86c44669ffb3c027932b6ac0927c8a68106a7422c8e266d83c"
+  },
+  "candidate_pool_sha256": "8d3ef79eadb571713c6f198ebe31275962a93d7c4858a6dac86be24d232e43dc",
+  "reused_candidates": null,
+  "configuration": {
+    "retrieval_k_per_source": 8,
+    "embedding_model": "bkai-foundation-models/vietnamese-bi-encoder",
+    "implementation": "flashrank.Ranker",
+    "model": "ms-marco-MultiBERT-L-12",
+    "backend": "ONNX Runtime",
+    "device": "cpu",
+    "max_length": 512,
+    "cache_location": "system temporary directory",
+    "onnx_providers": [
+      "CPUExecutionProvider"
+    ]
+  },
+  "top_k_values": [
+    4,
+    5,
+    6,
+    8
+  ],
+  "environment": {
+    "python_version": "3.11.16",
+    "python_implementation": "CPython",
+    "platform": "Linux-6.18.33.1-microsoft-standard-WSL2-x86_64-with-glibc2.41",
+    "processor": "",
+    "logical_cpu_count": 4,
+    "torch_version": "2.15.0+cpu",
+    "sentence_transformers_version": "6.3.0",
+    "flashrank_version": "0.2.10",
+    "torch_num_threads": 2,
+    "torch_num_interop_threads": 2,
+    "torch_cuda_available": false,
+    "torch_cuda_version": null,
+    "torch_cuda_device_count": 0,
+    "torch_cuda_device_name": null,
+    "thread_environment": {
+      "OMP_NUM_THREADS": null,
+      "MKL_NUM_THREADS": null,
+      "OPENBLAS_NUM_THREADS": null,
+      "NUMEXPR_NUM_THREADS": null
+    }
+  },
+  "candidate_count": {
+    "min": 10,
+    "max": 16,
+    "mean": 13.275,
+    "total": 1062
+  },
+  "quality_metrics_by_top_k": {
+    "4": {
+      "hit_rate": 0.9066666666666666,
+      "expected_document_recall": 0.8333333333333334,
+      "precision": 0.5966666666666667,
+      "mrr": 0.7755555555555556,
+      "binary_ndcg": 0.6259391671360666,
+      "evidence_coverage": 0.27199999999999996
+    },
+    "5": {
+      "hit_rate": 0.92,
+      "expected_document_recall": 0.8711111111111111,
+      "precision": 0.5893333333333334,
+      "mrr": 0.7782222222222223,
+      "binary_ndcg": 0.6285616288673779,
+      "evidence_coverage": 0.318
+    },
+    "6": {
+      "hit_rate": 0.92,
+      "expected_document_recall": 0.8777777777777778,
+      "precision": 0.5866666666666667,
+      "mrr": 0.7782222222222223,
+      "binary_ndcg": 0.6348355397532185,
+      "evidence_coverage": 0.3611111111111111
+    },
+    "8": {
+      "hit_rate": 0.9466666666666667,
+      "expected_document_recall": 0.9044444444444444,
+      "precision": 0.595,
+      "mrr": 0.7817936507936507,
+      "binary_ndcg": 0.6693294309030725,
+      "evidence_coverage": 0.4682222222222222
+    }
+  },
+  "quality_metric_query_counts_by_top_k": {
+    "4": {
+      "hit_rate": 75,
+      "expected_document_recall": 75,
+      "precision": 75,
+      "mrr": 75,
+      "binary_ndcg": 75,
+      "evidence_coverage": 75
+    },
+    "5": {
+      "hit_rate": 75,
+      "expected_document_recall": 75,
+      "precision": 75,
+      "mrr": 75,
+      "binary_ndcg": 75,
+      "evidence_coverage": 75
+    },
+    "6": {
+      "hit_rate": 75,
+      "expected_document_recall": 75,
+      "precision": 75,
+      "mrr": 75,
+      "binary_ndcg": 75,
+      "evidence_coverage": 75
+    },
+    "8": {
+      "hit_rate": 75,
+      "expected_document_recall": 75,
+      "precision": 75,
+      "mrr": 75,
+      "binary_ndcg": 75,
+      "evidence_coverage": 75
+    }
+  },
+  "actual_context_count_by_top_k": {
+    "4": {
+      "min": 4,
+      "max": 4,
+      "mean": 4.0
+    },
+    "5": {
+      "min": 5,
+      "max": 5,
+      "mean": 5.0
+    },
+    "6": {
+      "min": 6,
+      "max": 6,
+      "mean": 6.0
+    },
+    "8": {
+      "min": 8,
+      "max": 8,
+      "mean": 8.0
+    }
+  },
+  "timing": {
+    "total_runtime_seconds": 255.70397873899947,
+    "retrieval_phase_including_model_load_seconds": 11.860976218999895,
+    "retrieval": {
+      "total_seconds": 5.34765601500294,
+      "mean_seconds": 0.06684570018753674,
+      "median_seconds": 0.060289170000032755,
+      "min_seconds": 0.039399617999151815,
+      "max_seconds": 0.24759541999992507
+    },
+    "reranker_model_load_seconds": 0.3374047209999844,
+    "reranker_warmup_seconds": 2.92058567300046,
+    "rerank": {
+      "total_seconds": 240.26875594700323,
+      "mean_seconds": 3.00335944933754,
+      "median_seconds": 3.011875267499363,
+      "min_seconds": 2.151642737000657,
+      "max_seconds": 3.68022863600072
+    }
+  },
+  "limitations": [
+    "Same dataset and ground truth as before; candidate pools differ from historical runs.",
+    "Document relevance is a proxy, not human-labelled chunk relevance.",
+    "Evidence coverage uses normalized containment, not semantic equivalence.",
+    "nDCG ideal ranking is conditioned on this candidate pool.",
+    "Top-k uses one shared complete ranking; rerank latency is not measured separately per k.",
+    "No Query Planning, memory, answer generation, token costs, or end-to-end quality measured.",
+    "A single sequential run, not a concurrent server load test."
+  ]
+}

@@ -1,178 +1,272 @@
-# Vietnamese Legal RAG with LangGraph Agentic Workflow
+# Vietnamese Legal RAG with LangGraph
 
-A Vietnamese legal question-answering system that plans evidence needs, retrieves from a local legal corpus, optionally supplements evidence through web search, and produces streamed answers with citations. The application combines a LangGraph single-agent workflow with hybrid Chroma/BM25 retrieval, FlashRank reranking, a Gemini model, FastAPI, and Gradio.
+Ứng dụng hỏi đáp tài liệu pháp luật Việt Nam, hỗ trợ câu hỏi tiếp nối và câu hỏi nhiều ý. Hệ thống kết hợp truy xuất ngữ nghĩa, tìm kiếm từ khóa và reranking để cung cấp context cho Gemini sinh câu trả lời kèm nguồn văn bản, điều và trang.
 
-> This project is an information-retrieval prototype, not a substitute for professional legal advice.
+**[Live Demo](https://huggingface.co/spaces/BPhuc/vietnamese-legal-rag-langgraph)** · [Workflow](docs/Workflow.md) · [Thiết kế state](docs/State_design.md)
 
-## Live Demo
+## Mục đích dự án
 
-[Open the public demo on Hugging Face Spaces](https://huggingface.co/spaces/BPhuc/vietnamese-legal-rag-langgraph).
+Đây là dự án cá nhân để thực hành xây dựng một ứng dụng RAG từ xử lý tài liệu, truy xuất và đánh giá đến API, giao diện và triển khai. Dự án chọn tài liệu pháp luật Việt Nam làm dữ liệu để thử nghiệm hỏi đáp bằng ngôn ngữ tự nhiên, xử lý câu hỏi tiếp nối và dẫn nguồn cho người dùng kiểm tra.
 
-The public demo uses a standalone Gradio application that calls the same LangGraph/RAG core directly. The primary local architecture remains Gradio → FastAPI → LangGraph/RAG, with Docker Compose orchestrating the frontend and backend services.
+## Tính năng
 
-![Local Gradio interface showing a Vietnamese legal question, grounded answer, and source citation](docs/images/demo-ui.png)
+- **Hỏi đáp theo ngữ cảnh hội thoại:** sử dụng tối đa 6 tin nhắn gần nhất để hiểu câu hỏi tiếp nối và xác định chủ thể được nhắc đến.
+- **Query Planning:** giữ nguyên câu hỏi một ý đã rõ nghĩa; tạo 1–3 query phù hợp khi câu hỏi cần bổ sung ngữ cảnh hoặc tách nhiều nội dung.
+- **Structure-aware chunking:** xử lý PDF theo cấu trúc văn bản pháp luật và giữ metadata để phục vụ truy xuất, dẫn nguồn.
+- **Hybrid retrieval và reranking:** kết hợp Chroma/BM25, loại bỏ chunk trùng và đánh giá hai cấu hình reranker: CrossEncoder cho môi trường local có GPU và FlashRank cho demo Hugging Face có tài nguyên giới hạn.
+- **Streaming answer:** hiển thị tiến trình xử lý, câu trả lời và nguồn tham khảo trên Gradio.
+- **Triển khai và quan sát:** Docker Compose cho local, Gradio SDK trên Hugging Face Spaces, tích hợp LangSmith khi bật tracing.
 
-Local Docker Compose interface showing a Vietnamese legal question, grounded answer, and source citation.
-
-## Key Features
-
-- Evidence-first agent workflow: planning identifies intent, search mode, and an evidence plan before retrieval.
-- Four routing modes: `AUTO`, `RAG`, `WEB`, and `HYBRID`.
-- Hybrid local retrieval using Vietnamese dense embeddings in Chroma plus BM25 lexical search.
-- Candidate deduplication and CPU ONNX reranking with FlashRank.
-- Evidence review in `AUTO` mode, with Tavily web search when local evidence is incomplete.
-- Structured Gemini outputs for plans, reviews, final answers, and citations.
-- Streaming FastAPI endpoint and conversational Gradio interface with a limited history window.
-- Structure-aware PDF ingestion and persisted Chroma/BM25 indexes.
-
-## Architecture
+## Kiến trúc
 
 ```mermaid
 flowchart TD
-    U[User / Gradio] --> API[FastAPI streaming endpoint]
-    API --> P[Planning node<br/>intent + search mode + evidence plan]
-    P -->|RAG| RAG[Local RAG]
-    P -->|WEB| WEB[Web retrieval]
-    P -->|HYBRID| RH[Local RAG] --> WH[Web retrieval]
-    P -->|AUTO| RA[Local RAG] --> REV[Evidence review]
-
-    subgraph Local retrieval
-        D[Chroma dense search] --> M[Merge and deduplicate]
-        B[BM25 search] --> M
-        M --> RR[FlashRank reranker]
-    end
-
-    RAG -. uses .-> D
-    RH -. uses .-> D
-    RA -. uses .-> D
-    WEB -. Tavily .-> W[(Web)]
-    WH -. Tavily .-> W
-    REV -->|missing evidence| WA[Web retrieval] --> REV2[Final review]
-    REV -->|sufficient| A[Answer node]
-    REV2 --> A
-    RAG --> A
-    WEB --> A
-    WH --> A
-    A --> OUT[Streamed answer + citations]
+    U["Câu hỏi + history"] --> P["Query Planning: 1–3 queries"]
+    P --> D["Mỗi query: Chroma top-8 + BM25 top-8"]
+    D --> M["Gộp và loại bỏ candidate trùng"]
+    M --> R["Reranker: xếp hạng toàn bộ pool → top-8"]
+    R --> C["Gộp context giữa các query, bỏ trùng"]
+    C --> A["Gemini: sinh câu trả lời kèm nguồn"]
 ```
 
-The graph is a single agent decomposed into reasoning nodes (planning, review, answer) and retrieval executors. The current graph sends `RAG`, `WEB`, and `HYBRID` paths directly to answer generation; evidence review controls web fallback only on the `AUTO` path.
+LangGraph điều phối ba node: `query_planning → retrieval → answer`.
 
-> **Deployment note:** The diagram describes the primary local/Docker path, where Gradio calls the FastAPI streaming endpoint. The Hugging Face Space uses a standalone Gradio entry point that invokes the same LangGraph/RAG core directly, without the FastAPI hop.
+1. **Query Planning** nhận câu hỏi và history, trả về câu hỏi đã giải quyết ngữ cảnh cùng 1–3 query truy xuất.
+2. **Retrieval** lấy tối đa 8 candidate từ mỗi nguồn cho từng query, dedup theo nội dung rồi rerank toàn bộ pool. Mỗi query giữ tối đa 8 chunk; context được gộp và dedup giữa các query, tối đa 8/16/24 chunk cho 1/2/3 query.
+3. **Answer** nhận câu hỏi gốc, query plan và context để sinh câu trả lời. Citations được ánh xạ từ các chunk được chọn sang metadata văn bản, điều và trang.
 
-## Key Evaluation Results
+LLM calls chạy async. Các thao tác embedding, retrieval và reranking blocking được chuyển sang executor dùng chung có giới hạn để không chặn event loop. History do client gửi theo mỗi request.
 
-All reported values come from saved repository artifacts; no benchmark was rerun for this README.
+### Công nghệ
 
-| Evaluation | Main result | Interpretation |
+| Thành phần | Công nghệ |
+|---|---|
+| Workflow | LangGraph, LangChain |
+| LLM | Gemini (`gemini-3.1-flash-lite`) |
+| Embedding | `bkai-foundation-models/vietnamese-bi-encoder` |
+| Retrieval | Chroma, BM25, underthesea |
+| Reranking local / GPU đã đánh giá | CrossEncoder (`BAAI/bge-reranker-v2-m3`), PyTorch |
+| Reranking demo Hugging Face | FlashRank (`ms-marco-MultiBERT-L-12`), ONNX Runtime / CPU |
+| Backend | FastAPI, Server-Sent Events (SSE), Pydantic |
+| Frontend | Gradio |
+| Deployment | Docker Compose, Hugging Face Spaces |
+| Tracing | LangSmith |
+
+## Chunking và đánh giá retrieval
+
+### Fixed-size chunking và metadata-aware chunking
+
+Tài liệu pháp luật được tổ chức theo chương và điều; chia chỉ theo độ dài có thể tách nội dung khỏi điều khoản chứa nó. Project so sánh hai cách chuẩn bị dữ liệu:
+
+| Phương pháp | Cách chia và metadata |
+|---|---|
+| Fixed-size chunking | Dùng `RecursiveCharacterTextSplitter`, chunk size 1.000 ký tự, overlap 150; không dùng ranh giới điều khoản để chia |
+| Metadata-aware / structure-aware chunking | Nhận diện cấu trúc, ưu tiên giữ nội dung trong từng điều hoặc mục cấp 1; đơn vị dài được chia nhỏ. Gắn metadata văn bản, chương/điều và khoảng trang khi có |
+
+Chunker đang dùng giữ nguyên đơn vị cấu trúc tối đa 2.500 ký tự; đơn vị dài hơn được chia với chunk size 1.300 và overlap 150. Nếu không nhận diện được cấu trúc, sử dụng cách chia dự phòng.
+
+Benchmark trên **80 câu hỏi** đánh giá context truy xuất từ hai Chroma indexes bằng **RAGAS Context Precision và Context Recall**, sử dụng LLM làm evaluator:
+
+| Phương pháp | Context Precision | Context Recall |
 |---|---|---|
-| Structure-aware vs fixed chunking, 80 questions | Context precision `0.3341 → 0.4609`; recall `0.7075 → 0.7646` | Structure-aware chunking improved the saved RAGAS retrieval scores by `37.94%` and `8.07%` respectively. |
-| Reranker configurations, top-4 | CrossEncoder: MRR `0.9278`, mean `0.4668 s/query`; FlashRank: MRR `0.7722`, mean `1.4309 s/query` | CrossEncoder was stronger and faster in this recorded run, but it used an RTX 5060 GPU while FlashRank used CPU. This is **not a hardware-equivalent comparison**. |
-| Custom LLM judge, 80 questions | Answer correctness `0.8193 → 0.9361`; faithfulness `0.9975 → 0.9980` | The configured rerank pipeline improved judged correctness by `14.27%` relative, while faithfulness was nearly saturated. This evaluation is not RAGAS. |
+| Fixed-size | 0,3341 | 0,7075 |
+| **Metadata-aware** | **0,4609** | **0,7646** |
 
-## Tech Stack
+Trong thí nghiệm đã lưu, metadata-aware chunking tăng **37,94% Context Precision** và **8,07% Context Recall** tương đối so với fixed-size. Kết quả là cơ sở chọn cách chia theo cấu trúc kèm metadata cho project. Metadata còn giúp hiển thị nguồn theo văn bản, điều và trang để người dùng kiểm tra.
 
-Python 3.11, FastAPI, LangGraph, LangChain, Gemini (configured through `LLM_MODEL`), Chroma, `bkai-foundation-models/vietnamese-bi-encoder`, BM25, FlashRank (`ms-marco-MultiBERT-L-12`), Tavily, Gradio, pytest, Docker, and Docker Compose.
+Đây là so sánh hai cấu hình chunking có cả ranh giới và kích thước chunk khác nhau, không đo riêng tác động của việc thêm metadata. Các điểm RAGAS đánh giá context trong thí nghiệm chunking, không phải độ chính xác câu trả lời của toàn bộ ứng dụng.
 
-## How It Works
+[Chunker](app/ingestion/structure_aware_chunker.py) · [Benchmark script](benchmark/chunking/benchmark_chunking.py) · [Kết quả chunking](benchmark/chunking/results/chunking_summary.json)
 
-1. The planning node classifies the request and creates one or more retrieval queries grouped by evidence topic.
-2. Local retrieval runs dense and sparse search, merges duplicate chunks, and reranks the candidate set.
-3. Depending on the selected mode, the workflow may use only the knowledge base, only Tavily, both sources, or review local evidence before deciding whether web evidence is needed.
-4. The answer node synthesizes only the collected evidence into a structured answer and citation list.
-5. FastAPI streams workflow status, answer text, citations, and processing time to Gradio.
+### CrossEncoder và FlashRank
 
-## Quick Start
+Project sử dụng **CrossEncoder `BAAI/bge-reranker-v2-m3` cho cấu hình local có GPU đã được đánh giá**. Demo Hugging Face sử dụng **FlashRank `ms-marco-MultiBERT-L-12`** để phù hợp ngân sách bộ nhớ và tài nguyên triển khai.
 
-Python 3.11 is recommended. Existing indexes under `vector_store/` are required unless you explicitly rebuild them.
+Hai cấu hình được benchmark trên **cùng 80 câu hỏi và cùng candidate pool đã lưu**, chọn top-4; metrics relevance tính trên 75 câu có nhãn phù hợp:
+
+| Cấu hình | Thiết bị | MRR@4 | Expected-document recall@4 | Rerank trung bình |
+|---|---|---|---|---|
+| CrossEncoder — `BAAI/bge-reranker-v2-m3` | RTX 5060 Laptop GPU | **0,9278** | **91,33%** | **0,467 giây/query** |
+| FlashRank — `ms-marco-MultiBERT-L-12` | CPU | 0,7722 | 88,00% | 1,431 giây/query |
+
+Đây là phép so sánh hai cấu hình model và hardware hoàn chỉnh. Kết quả không tách riêng ảnh hưởng của thư viện, model hoặc GPU/CPU.
+
+[Script so sánh](benchmark/reranker/compare_rerankers.py) · [Kết quả và môi trường đo](benchmark/reranker/results/comparison/summary.json)
+
+**Trạng thái runtime trong source:** `app/models/model_manager.py` và `app/retrieval/reranker.py` đang khởi tạo FlashRank cho cả local và Space. CrossEncoder có implementation trong benchmark; source chưa có cơ chế chuyển runtime local sang CrossEncoder bằng cấu hình.
+
+### Chọn top-k cho cấu hình FlashRank
+
+Benchmark top-k của FlashRank sử dụng **80 câu hỏi**, trong đó **75 câu có nhãn phù hợp** để tính metrics. Mỗi câu lấy 8 candidate từ Chroma và 8 từ BM25, dedup và rerank một lần; các mức top-k được chấm trên cùng ranking. Candidate pool của thí nghiệm này khác pool trong phép so sánh top-4 phía trên.
+
+| Top-k sau rerank | Expected-document recall | Evidence coverage |
+|---|---|---|
+| 4 | 83,33% | 27,20% |
+| 5 | 87,11% | 31,80% |
+| 6 | 87,78% | 36,11% |
+| **8** | **90,44%** | **46,82%** |
+
+Cấu hình **top-8** được chọn để ưu tiên độ phủ bằng chứng. So với top-6, expected-document recall tăng **2,67 điểm phần trăm**, evidence coverage tăng **10,71 điểm phần trăm**.
+
+Reranking trên CPU có latency trung bình **3,00 giây/query**, median **3,01 giây** trong môi trường benchmark đã lưu. Phép đo sử dụng chung một ranking nên không đo latency riêng cho từng k.
+
+Các metrics trên đánh giá retrieval: relevance ở mức document và evidence coverage qua đối chiếu nội dung chuẩn hóa. Benchmark không chạy Query Planning, memory hoặc sinh answer; vì vậy các số liệu này không được dùng làm độ chính xác answer hay latency end-to-end.
+
+[Benchmark script](benchmark/reranker/current_topk.py) · [Kết quả và cấu hình đo](benchmark/reranker/results/current_topk_summary.json)
+
+## Chạy dự án
+
+### Chuẩn bị
+
+- Gemini API key.
+- Docker Desktop, hoặc Python 3.11 nếu chạy trực tiếp.
+- Bộ Chroma/BM25 indexes tương thích. Dữ liệu và indexes local không được commit trong repo GitHub.
+
+Tạo `.env` từ file mẫu nếu chưa có:
+
+```powershell
+Copy-Item .env.example .env
+```
+
+Điền `GOOGLE_API_KEY` trong `.env`. Các cấu hình retrieval mặc định:
+
+| Biến | Giá trị | Ý nghĩa |
+|---|---|---|
+| `RETRIEVAL_TOP_K` | `8` | Candidate từ mỗi nguồn, cho mỗi query |
+| `CONTEXT_TOP_K` | `8` | Chunk giữ lại sau rerank, cho mỗi query |
+| `RETRIEVAL_WORKERS` | `1` | Worker trong executor retrieval dùng chung |
+
+Indexes cần có tại `vector_store/chroma/` và `vector_store/bm25/` (gồm `bm25.pkl`, `documents.pkl`). Model embedding phải khớp với model đã dùng tạo indexes.
+
+### Docker Compose
+
+```powershell
+docker compose up --build -d
+```
+
+- Gradio: [http://localhost:7860](http://localhost:7860)
+- FastAPI docs: [http://localhost:8000/docs](http://localhost:8000/docs)
+
+Luồng local: `Gradio → FastAPI SSE → LangGraph`. Compose mount dữ liệu và indexes, dùng named volumes cho model caches và cấp `.env` lúc runtime.
+
+```powershell
+# Xem logs
+docker compose logs -f
+
+# Dừng ứng dụng
+docker compose down
+```
+
+### Python trực tiếp
 
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
-Copy-Item .env.example .env
 ```
 
-Set `GOOGLE_API_KEY` and `TAVILY_API_KEY` in `.env` without committing the file. The example already contains the required model, retrieval, chunking, path, and logging settings.
-
-Run the services in separate terminals:
+Chạy hai terminal riêng tại thư mục dự án, mỗi terminal kích hoạt `.venv`:
 
 ```powershell
+# Terminal 1: backend
 uvicorn app.main:app --reload --port 8000
+```
+
+```powershell
+# Terminal 2: frontend
 python app/gradio_app.py
 ```
 
-Open `http://localhost:7860`. API documentation is available at `http://localhost:8000/docs`.
-
-## Docker
-
-Docker Compose is the preferred reproducible local path:
+Nếu tạo corpus mới, đặt PDF trong `data/raw/`, sau đó chạy các lệnh sau trong môi trường đã cài dependencies. Sao lưu indexes hiện có trước khi tạo lại:
 
 ```powershell
-docker compose up --build
+python -m app.ingestion.build_chroma
+python -m app.ingestion.build_bm25
 ```
 
-The backend is exposed on port `8000` and mounts `app/`, `data/`, and `vector_store/`. The frontend is exposed on port `7860` and reaches the backend by Docker service name. Model caches are retained in named volumes. `.env` is supplied at runtime and excluded from the images.
+### Hugging Face Spaces
 
-Stop the stack with:
+[Live demo](https://huggingface.co/spaces/BPhuc/vietnamese-legal-rag-langgraph) dùng Gradio SDK với entry point `app.py`. Gradio gọi trực tiếp chat service dùng chung với FastAPI. Embedding chạy trên ZeroGPU; Chroma/BM25, FlashRank và các lượt gọi Gemini nằm ngoài GPU task.
+
+Dependencies của Space được tách trong `requirements.hf.txt`; `GOOGLE_API_KEY` được cấu hình bằng Space Secrets. Script deploy dành cho Space đã có indexes và Secret, sử dụng Hugging Face login hoặc `HF_TOKEN` có quyền ghi:
 
 ```powershell
-docker compose down
+# Preview
+python scripts/deploy_hf.py
+
+# Publish runtime
+python scripts/deploy_hf.py --upload
 ```
 
-## Project Structure
+Script giữ nguyên indexes và secrets remote, không upload `.env` hoặc dữ liệu local.
+
+## API và tracing
+
+`POST /api/v1/chat/streaming` nhận câu hỏi và history, trả về SSE với các event `status`, `answer_delta`, `answer`, `done`, `error`.
+
+```json
+{
+  "query": "Dữ liệu cá nhân là gì?",
+  "chat_history": []
+}
+```
+
+History gồm các object `role` (`user`/`assistant`) và `content`. Event `answer` chứa câu trả lời đầy đủ, citations từ metadata và thời gian xử lý. Schema chi tiết có trong FastAPI docs khi chạy backend.
+
+Bật LangSmith bằng các biến môi trường sau; API key đặt trong `.env` ở local hoặc Secrets trên Space:
+
+```dotenv
+LANGCHAIN_TRACING_V2=true
+LANGCHAIN_API_KEY=<your_langsmith_api_key>
+LANGCHAIN_PROJECT=Agentic-RAG-Legal-Tech
+```
+
+Khi bật tracing, inputs/outputs của graph có thể được gửi đến LangSmith.
+
+## Kiểm tra và tái lập benchmark
+
+Offline tests kiểm tra planning, context/citations, retrieval, streaming, frontend và Hugging Face adapter bằng dependencies giả lập, không gọi Gemini:
+
+```powershell
+python -m unittest tests.test_planning tests.test_answer tests.test_hybrid tests.test_reranker tests.test_graph tests.test_streaming tests.test_frontend tests.test_current_topk tests.test_hf_app -q
+```
+
+Chạy retrieval benchmark bằng Docker từ PowerShell:
+
+```powershell
+docker compose run --rm --no-deps -v "${PWD}/benchmark:/app/benchmark" backend python -m benchmark.reranker.current_topk
+```
+
+Benchmark xác thực dataset bằng SHA-256, lưu mỗi lần chạy vào thư mục riêng và hỗ trợ tái sử dụng candidate qua `--candidates`. Artifact chi tiết chứa câu hỏi/chunk không được commit.
+
+Smoke test với model/indexes thật, có sử dụng Gemini quota:
+
+```powershell
+python -m tests.smoke_flow
+```
+
+## Cấu trúc source
 
 ```text
 app/
-├── api/            FastAPI routes and dependencies
-├── graph/          LangGraph workflow, routing, and nodes
-├── ingestion/      PDF loading, structure detection, chunking, indexing
-├── prompts/        Planning, review, and answer prompts
-├── retrieval/      Chroma, BM25, hybrid retrieval, reranking, web search
-├── schemas/        Pydantic request and structured-output models
-└── state/          Shared agent state
-benchmark/          Chunking, reranker, top-k, and answer evaluations
-data/               Local legal documents and evaluation dataset
-docs/               Design notes and demo assets
-tests/              Focused pytest tests
-vector_store/       Persisted Chroma and BM25 indexes
+├── api/           # FastAPI SSE endpoint
+├── graph/         # LangGraph nodes, context và chat service
+├── ingestion/     # PDF processing, structure-aware chunking, index builders
+├── retrieval/     # Chroma, BM25, dedup và runtime reranking
+├── models/        # Model và graph managers
+├── prompts/       # Planning và answer prompts
+├── schemas/       # Pydantic schemas
+├── state/         # Graph state
+├── gradio_app.py  # Frontend local
+└── hf_app.py      # Gradio runtime trên Hugging Face
+benchmark/         # Evaluation scripts và kết quả
+tests/             # Tests và smoke test
+docs/              # Tài liệu thiết kế
+scripts/           # Deployment script
 ```
 
-## Benchmark Details
+Chi tiết: [cấu trúc thư mục](docs/Folder_structure.md).
 
-### Chunking retrieval evaluation
+## Phạm vi
 
-**Goal:** compare fixed recursive chunks (`1000` characters, `150` overlap) with the project's metadata/structure-aware chunks on the same 80-question dataset. **Result:** RAGAS context precision increased from `0.3341` to `0.4609`, and context recall from `0.7075` to `0.7646`. **Observation:** legal-document structure improved both metrics, especially precision. **Limitations:** the metrics are LLM-assisted RAGAS scores on one local corpus; answer quality, latency, and statistical uncertainty were not measured.
-
-### CrossEncoder and FlashRank configurations
-
-**Goal:** rerank identical saved candidate pools for 80 queries (664 candidates total) at top-4. `BAAI/bge-reranker-v2-m3` used `sentence-transformers`/PyTorch on CUDA; `ms-marco-MultiBERT-L-12` used FlashRank/ONNX Runtime on CPU. **Result:** CrossEncoder achieved hit rate `0.96`, expected-document recall `0.9133`, MRR `0.9278`, and binary nDCG `0.8555`; FlashRank achieved `0.92`, `0.88`, `0.7722`, and `0.6724`. Mean latency was `0.4668 s` versus `1.4309 s`. **Observation:** the complete CrossEncoder configuration led this run. **Limitations:** different models, backends, and devices mean latency is not hardware-equivalent and results cannot be attributed to the frameworks alone. Relevance is mostly document-level proxy matching; only 75 questions had usable labels.
-
-### FlashRank top-k sensitivity
-
-**Goal:** compare top-4, top-5, and top-6 from one complete FlashRank ranking. **Result:** expected-document recall rose `0.8800 → 0.8911 → 0.9111`, while evidence coverage rose `0.3851 → 0.4851 → 0.5667`. **Observation:** top-6 recovered more evidence with 50% more chunks than top-4. **Limitations:** downstream token cost and generated-answer quality were not measured; evidence coverage uses normalized exact containment rather than semantic equivalence.
-
-### Custom LLM-judge answer evaluation
-
-**Goal:** compare answers generated from the first four retrieved candidates against answers generated after the configured reranker. **Result:** the custom Gemini judge scored correctness at `0.8193` without reranking and `0.9361` with reranking; faithfulness was `0.9975` and `0.9980`. Historical rerank timing averaged `11.448 s/query` across 80 questions. **Observation:** the saved run indicates a correctness gain, not a meaningful faithfulness change. **Limitations:** this is a repository-specific Gemini judge, not RAGAS; there is no human adjudication, judge scores are highly saturated, and the artifact does not record a complete execution environment.
-
-## Data & Privacy
-
-Source PDFs, test data, indexes, `.env`, and detailed benchmark artifacts are ignored by Git where configured. Docker mounts local data instead of copying it into images. Nevertheless, Gemini receives model prompts and Tavily may receive search queries when web retrieval is selected. Review provider policies before using confidential material, minimize personal data, rotate exposed credentials, and never commit `.env`.
-
-## Limitations
-
-- The corpus is limited to the documents placed in `data/raw`; answers can be incomplete or outdated.
-- Generated legal information may contain interpretation errors and requires expert verification.
-- Citation granularity is currently document-level and local citations may not have a URL.
-- The API and Gradio app do not implement authentication or authorization.
-- Several legacy benchmark scripts contain machine-specific absolute paths, reducing portability.
-- Local installation and the frontend Docker image currently pin different Gradio versions; validate both paths when changing the UI dependency.
-
-## Future Work
-
-- Add human-reviewed legal relevance and answer-quality evaluation with confidence intervals.
-- Improve citation granularity to article, clause, page, and highlighted evidence spans.
-- Make benchmark paths fully project-relative and store reproducible environment metadata.
-- Add authentication, rate limiting, audit logging, and prompt-injection defenses.
-- Add end-to-end observability and latency tracing across planning, retrieval, reranking, web fallback, and answer generation.
+Chất lượng câu trả lời phụ thuộc độ bao phủ, phiên bản tài liệu và chất lượng truy xuất. Citations hỗ trợ người dùng kiểm tra nguồn; việc có citation không tự chứng minh mọi nhận định đều chính xác. Memory giới hạn trong history của phiên chat, chưa có lưu trữ bền vững trên server. Project phục vụ nghiên cứu và thực hành kỹ thuật, không thay thế tư vấn pháp lý chuyên môn.

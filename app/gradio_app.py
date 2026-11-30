@@ -1,60 +1,81 @@
-import gradio as gr
-import requests
 import json
 import os
-# Giả sử bạn sẽ tạo một endpoint mới chuyên cho streaming ở backend
-# API_URL = "http://127.0.0.1:8000/api/v1/chat/streaming" 
+
+import gradio as gr
+import requests
+
 API_URL = os.getenv("API_URL", "http://127.0.0.1:8000/api/v1/chat/streaming")
 
+
+def format_history(history):
+    messages = []
+    recent = history[-6:] if history and isinstance(history[0], dict) else history[-3:]
+    for item in recent:
+        if isinstance(item, dict):
+            role = item.get("role")
+            content = item.get("content", "")
+            if isinstance(content, list):
+                content = "\n".join(
+                    part.get("text", "") for part in content if isinstance(part, dict)
+                )
+            if role in ("user", "assistant") and isinstance(content, str):
+                messages.append({"role": role, "content": content})
+        else:
+            user, assistant = item
+            if user:
+                messages.append({"role": "user", "content": user})
+            if assistant:
+                messages.append({"role": "assistant", "content": assistant})
+    return messages[-6:]
+
+
+def render_answer(event):
+    text = event["final_answer"]
+    if event["citations"]:
+        text += "\n\n### Nguồn tham khảo\n"
+        titles = dict.fromkeys(citation["title"] for citation in event["citations"])
+        for title in titles:
+            text += f"- {title}\n"
+    duration = event["metadata"]["processing_time"]
+    return text + f"\n\n*(Thời gian phản hồi: {duration}s)*"
+
+
 def predict(message, history):
-    formatted_history = []
-
-    # 1. XỬ LÝ SLIDING WINDOW (Giữ nguyên logic cũ của bạn)
-    if len(history) > 0:
-        raw_history = history[-6:] if isinstance(history[0], dict) else history[-3:]
-        for msg in raw_history:
-            if isinstance(msg, dict):
-                role = msg.get("role")
-                raw_content = msg.get("content", "")
-                if isinstance(raw_content, list):
-                    clean_text = raw_content[0].get("text", "") if len(raw_content) > 0 else ""
-                else:
-                    clean_text = raw_content
-                formatted_history.append({"role": role, "content": clean_text})
-            else:
-                formatted_history.append({"role": "user", "content": msg[0]})
-                formatted_history.append({"role": "assistant", "content": msg[1]})
-    
-    payload = {
-        "query": message,
-        "chat_history": formatted_history
-    }
-
+    payload = {"query": message, "chat_history": format_history(history)}
+    answer = ""
     try:
-        # 1. Gửi request với stream=True
-        with requests.post(API_URL, json=payload, stream=True, timeout=300) as r:
-            if r.status_code != 200:
-                yield "❌ Lỗi hệ thống: API không phản hồi đúng."
-                return
+        with requests.post(API_URL, json=payload, stream=True, timeout=300) as response:
+            response.raise_for_status()
+            response.encoding = "utf-8"
+            for line in response.iter_lines(decode_unicode=True):
+                if not line.startswith("data: "):
+                    continue
+                event = json.loads(line[6:])
+                kind = event["type"]
+                if kind == "status":
+                    yield f"*{event['text']}*"
+                elif kind == "answer_delta":
+                    answer += event["text"]
+                    yield answer
+                elif kind == "answer":
+                    yield render_answer(event)
+                elif kind == "error":
+                    yield event["text"]
+                    return
+                elif kind == "done":
+                    return
+    except requests.RequestException:
+        yield "Không thể kết nối backend. Vui lòng thử lại sau."
 
-            full_response = ""
-            # 2. Đọc từng CHUNK văn bản (Không dùng r.json())
-            for chunk in r.iter_content(chunk_size=None, decode_unicode=True):
-                if chunk:
-                    # Gộp chữ vào chuỗi kết quả
-                    full_response += chunk
-                    # 3. YIELD ngay lập tức để Gradio hiển thị chữ nhảy
-                    yield full_response
-                    
-    except Exception as e:
-        yield f"❌ Lỗi kết nối: {str(e)}"
-    
-demo = gr.ChatInterface(
-    fn=predict,
-    title="Legal Tech AI Agent (Streaming Mode)",
-    description="Hệ thống đã hỗ trợ nhảy chữ để giảm thời gian chờ đợi.",
-    examples=["Dữ liệu cá nhân là gì?", "Mức xử phạt làm lộ dữ liệu cá nhân"]
-)
+
+def create_demo(fn=predict):
+    return gr.ChatInterface(
+        fn=fn,
+        title="Vietnamese Legal RAG",
+        description="Hỏi đáp từ kho tài liệu pháp luật, có tham chiếu nguồn.",
+        examples=["Dữ liệu cá nhân là gì?", "Dữ liệu cá nhân có những loại nào?"],
+    )
 
 if __name__ == "__main__":
+    demo = create_demo()
     demo.launch(server_name="0.0.0.0", server_port=7860)

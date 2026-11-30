@@ -19,6 +19,11 @@ docs/
 *.jpg
 *.md
 .env.example
+.env.*
+.hf-space-upload/
+.hf-space-upload.zip
+tmp/
+temp/
 
 # Vector store và data sẽ được nạp qua Volume Mount thay vì copy cứng vào image
 vector_store/

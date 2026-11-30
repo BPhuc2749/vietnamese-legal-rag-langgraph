@@ -1,6 +1,7 @@
 from typing import List
 
 from langchain_core.documents import Document
+from langchain_core.embeddings import Embeddings
 from langchain_chroma import Chroma
 
 from app.config import settings
@@ -21,11 +22,13 @@ class ChromaManager:
     def __init__(
         self,
         model_manager: ModelManager,
+        embedding_model: Embeddings | None = None,
     ):
         self.model_manager = model_manager
 
         self.embedding_model = (
-            self.model_manager.get_embedding_model()
+            embedding_model if embedding_model is not None
+            else self.model_manager.get_embedding_model()
         )
 
         self.persist_directory = (

@@ -30,6 +30,9 @@ logs/
 # Temporary files
 tmp/
 temp/
+.hf-space-upload/
+.hf-space-upload.zip
+workflow.png
 # Private / local data
 data/
 vector_store/
@@ -46,3 +49,6 @@ benchmark/reranker/results/retrieval_results.json
 
 benchmark/reranker/results/comparison/*_rankings*.json
 benchmark/reranker/results/comparison/topk_sensitivity.json
+
+# New retrieval benchmark runs may contain private question and chunk text.
+benchmark/reranker/results/current_topk/

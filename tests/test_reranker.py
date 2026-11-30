@@ -1,87 +1,28 @@
-from app.config import settings
+import unittest
+from unittest.mock import Mock
 
-from app.models.model_manager import ModelManager
+from langchain_core.documents import Document
 
-from app.retrieval.bm25_manager import BM25Manager
 from app.retrieval.reranker import Reranker
 
 
-def main():
+class RerankerTests(unittest.TestCase):
+    def test_ranking_uses_ids_and_keeps_original_metadata(self):
+        documents = [
+            Document(page_content=str(i), metadata={"document": f"law-{i}.pdf"})
+            for i in range(8)
+        ]
+        manager = Mock()
+        manager.get_reranker.return_value.rerank.return_value = [
+            {"id": i, "score": i / 10} for i in reversed(range(8))
+        ]
+        ranked = Reranker(manager).rerank("query", documents, top_k=4)
+        self.assertEqual([doc.page_content for doc in ranked], ["7", "6", "5", "4"])
+        self.assertEqual(ranked[0].metadata["document"], "law-7.pdf")
+        self.assertNotIn("rerank_score", documents[7].metadata)
 
-    print("=" * 80)
-    print("TEST RERANKER")
-    print("=" * 80)
-
-    model_manager = ModelManager()
-    model_manager.load_models()
-
-    bm25 = BM25Manager()
-    bm25.load()
-
-    reranker = Reranker(model_manager)
-
-    while True:
-
-        query = input("\nQuery (exit để thoát): ").strip()
-
-        if query.lower() == "exit":
-            break
-
-        # -----------------------------------------------------
-        # BM25 Search
-        # -----------------------------------------------------
-
-        documents = bm25.search(query)
-
-        print("\n" + "=" * 80)
-        print("BM25 TOP K")
-        print("=" * 80)
-
-        for i, doc in enumerate(documents, start=1):
-
-            print(f"\n[{i}]")
-
-            print(
-                f"BM25 Score : "
-                f"{doc.metadata.get('bm25_score', 0):.4f}"
-            )
-
-            print(
-                f"Tài liệu   : "
-                f"{doc.metadata.get('document')}"
-            )
-
-            print(doc.page_content[:120].replace("\n", " "))
-
-        # -----------------------------------------------------
-        # Rerank
-        # -----------------------------------------------------
-
-        reranked = reranker.rerank(
-            query=query,
-            documents=documents,
-        )
-
-        print("\n" + "=" * 80)
-        print("RERANK TOP K")
-        print("=" * 80)
-
-        for i, doc in enumerate(reranked, start=1):
-
-            print(f"\n[{i}]")
-
-            print(
-                f"Rerank Score : "
-                f"{doc.metadata.get('rerank_score', 0):.4f}"
-            )
-
-            print(
-                f"Tài liệu     : "
-                f"{doc.metadata.get('document')}"
-            )
-
-            print(doc.page_content[:120].replace("\n", " "))
-
-
-if __name__ == "__main__":
-    main()
+    def test_empty_candidates_skip_model(self):
+        manager = Mock()
+        ranker = Reranker(manager)
+        self.assertEqual(ranker.rerank("query", []), [])
+        manager.get_reranker.return_value.rerank.assert_not_called()

@@ -1,126 +1,42 @@
-import asyncio
+import unittest
 
-from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.documents import Document
 
-from app.models.model_manager import ModelManager
-from app.prompts.loader import load_prompt
-from app.schemas.answer import AnswerOutput
-from app.schemas.planning import EvidenceItem
+from app.graph.context import build_context, resolve_citations
 from app.schemas.retrieval import RetrievalResult
-from app.schemas.web_search import Citation, WebSearchResult
 
 
-ANSWER_PROMPT = load_prompt("answer.md")
-
-
-async def main():
-    # Load model
-    model_manager = ModelManager()
-    model_manager.load_models()
-
-    llm = model_manager.get_llm()
-
-    prompt = ChatPromptTemplate.from_messages(
-        [
-            (
-                "system",
-                ANSWER_PROMPT,
-            ),
-            (
-                "human",
-                """
-Intent:
-{intent}
-
-User Query:
-{user_query}
-
-Evidence Plan:
-{evidence_plan}
-
-RAG Results:
-{rag_results}
-
-Web Results:
-{web_results}
-""",
-            ),
+class ContextTests(unittest.TestCase):
+    def test_shared_chunks_are_not_refilled_and_keep_topics(self):
+        shared = Document(page_content="Evidence", metadata={
+            "document": "law.pdf", "article": "Điều 1", "page_start": 2, "page_end": 3,
+        })
+        results = [
+            RetrievalResult(topic="A", query="a", documents=[shared]),
+            RetrievalResult(topic="B", query="b", documents=[shared]),
         ]
-    )
+        context = build_context(results)
+        self.assertEqual(len(context), 1)
+        self.assertEqual(context[0].topics, ["A", "B"])
+        citation = resolve_citations(["C1", "C1"], context)
+        self.assertEqual(len(citation), 1)
+        self.assertIn("Điều 1", citation[0].title)
+        self.assertEqual(citation[0].page_start, 2)
+        with self.assertRaises(ValueError):
+            resolve_citations(["C99"], context)
 
-    structured_llm = llm.with_structured_output(AnswerOutput)
+    def test_same_text_in_different_documents_is_preserved(self):
+        results = [RetrievalResult(topic="A", query="a", documents=[
+            Document(page_content="Same", metadata={"document": name})
+            for name in ("a.pdf", "b.pdf")
+        ])]
+        self.assertEqual(len(build_context(results)), 2)
 
-    chain = prompt | structured_llm
-
-    result = await chain.ainvoke(
-        {
-            "intent": "information",
-            "user_query": (
-                "Dữ liệu cá nhân là gì và mức xử phạt khi làm lộ dữ liệu cá nhân?"
-            ),
-            "evidence_plan": [
-                EvidenceItem(
-                    topic="Khái niệm",
-                    query="Dữ liệu cá nhân là gì?",
-                ),
-                EvidenceItem(
-                    topic="Mức xử phạt",
-                    query="Mức xử phạt khi làm lộ dữ liệu cá nhân",
-                ),
-            ],
-            "rag_results": [
-                RetrievalResult(
-                    topic="Khái niệm",
-                    query="Dữ liệu cá nhân là gì?",
-                    documents=[
-                        Document(
-                            page_content=(
-                                "Dữ liệu cá nhân là thông tin dưới dạng ký hiệu, "
-                                "chữ viết, chữ số, hình ảnh, âm thanh hoặc dạng "
-                                "tương tự trên môi trường điện tử gắn liền với "
-                                "một con người cụ thể hoặc giúp xác định một "
-                                "con người cụ thể."
-                            ),
-                            metadata={
-                                "title": "Nghị định 13/2023/NĐ-CP",
-                                "url": "https://vanbanphapluat.co/nghi-dinh-13-2023-nd-cp-bao-ve-du-lieu-ca-nhan",
-                            },
-                        )
-                    ],
-                )
-            ],
-            "web_results": [
-                WebSearchResult(
-                    topic="Mức xử phạt",
-                    query="Mức xử phạt khi làm lộ dữ liệu cá nhân",
-                    answer=(
-                        "Theo quy định hiện hành, hành vi làm lộ dữ liệu cá nhân "
-                        "có thể bị xử phạt từ 10.000.000 đồng đến "
-                        "20.000.000 đồng tùy theo tính chất và mức độ vi phạm."
-                    ),
-                    citations=[
-                        Citation(
-                            title="Thư viện Pháp luật",
-                            url="https://thuvienphapluat.vn/",
-                        )
-                    ],
-                )
-            ],
-        }
-    )
-
-    print("\n================ FINAL ANSWER ================\n")
-    print(result.final_answer)
-
-    print("\n================ CITATIONS ===================\n")
-
-    for i, citation in enumerate(result.citations, start=1):
-        print(f"[{i}]")
-        print("Title :", citation.title)
-        print("URL   :", citation.url)
-        print()
-
-
-if __name__ == "__main__":
-    asyncio.run(main())
+    def test_two_queries_can_have_sixteen_unique_chunks(self):
+        results = [
+            RetrievalResult(topic=str(q), query=str(q), documents=[
+                Document(page_content=f"query-{q}-chunk-{i}") for i in range(8)
+            ])
+            for q in range(2)
+        ]
+        self.assertEqual(len(build_context(results)), 16)

@@ -82,6 +82,7 @@ class BM25Manager:
     def search(
         self,
         query: str,
+        k: int | None = None,
     ) -> list[Document]:
 
         if self.bm25 is None:
@@ -99,13 +100,16 @@ class BM25Manager:
 
         top_docs = []
 
-        for idx, score in ranked[:settings.retrieval_top_k]:
+        if k is None:
+            k = settings.retrieval_top_k
+        for idx, score in ranked[:k]:
 
             doc = self.documents[idx]
 
-            doc.metadata["bm25_score"] = float(score)
-
-            top_docs.append(doc)
+            top_docs.append(Document(
+                page_content=doc.page_content,
+                metadata={**doc.metadata, "bm25_score": float(score)},
+            ))
 
         return top_docs
     

@@ -15,12 +15,12 @@ class StructureAwareChunker:
         Structural unit = Cấp 1
 
     Chunking rule:
-        - Structural unit <= 3000 characters:
+        - Structural unit <= 2500 characters:
             giữ nguyên 1 chunk.
-        - Structural unit > 3000 characters:
+        - Structural unit > 2500 characters:
             dùng RecursiveCharacterTextSplitter.
         - Recursive splitter:
-            chunk_size = 1600
+            chunk_size = 1300
             chunk_overlap = 150
 
     Structural boundary luôn được ưu tiên:
